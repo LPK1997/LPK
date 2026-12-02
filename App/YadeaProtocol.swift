@@ -1,7 +1,10 @@
-﻿import Foundation
+import Foundation
 
-/// 闆呰开浠〃鎶曞睆鍗忚銆?///
-/// 鍙傛暟鏉ユ簮锛?.0.5 瀹氬埗鐗?`YadeaProtocol` 鐨?arm64 鏈哄櫒鐮侀潤鎬佸垎鏋?/// 锛堟帶鍒?TCP 8888 / 鍥惧儚 UDP 8889 / JPEG 鍒嗙墖 1434 / 鍛戒护瀛?/ CRC16 0xA001锛夈€?/// 甯х粨鏋勶細`YD` + 5 瀛楄妭棰勭暀 + 澶х u32 闀垮害 + 鍛戒护 + 璐熻浇 + 1 瀛楄妭绱姞鍜?+ `KJ`锛?/// 鍏朵腑闀垮害瀛楁 = 璐熻浇闀垮害 + 1锛堝惈绱姞鍜岋級锛屾暣甯ч暱搴?= 闀垮害瀛楁 + 15銆?enum YadeaProtocol {
+/// 雅迪仪表投屏协议。
+///
+/// The control channel uses TCP 8888 and JPEG frames use UDP 8889.
+/// Frames use the YD/KJ markers and a big-endian payload length.
+enum YadeaProtocol {
     static let controlPort: UInt16 = 8888
     static let videoPort: UInt16 = 8889
     static let chunkSize = 1434
@@ -25,7 +28,8 @@
     static let magic = Data([0x59, 0x44])   // "YD"
     static let trailer = Data([0x4B, 0x4A]) // "KJ"
 
-    /// CRC-16锛屽弽灏勫椤瑰紡 0xA001锛屽垵鍊?0xFFFF锛?.0.5 涓敤浜庢暣甯?JPEG 鏍￠獙锛夈€?    static func crc16(_ data: Data) -> UInt16 {
+    /// CRC-16 checksum used to validate complete JPEG frames.
+    static func crc16(_ data: Data) -> UInt16 {
         var crc: UInt16 = 0xFFFF
         for byte in data {
             crc ^= UInt16(byte)
@@ -41,7 +45,8 @@
         return withUnsafeBytes(of: &value) { Data($0) }
     }
 
-    /// 缁勮涓€涓帶鍒跺抚銆?    static func frame(_ command: Command, payload: Data = Data()) -> Data {
+    /// Assemble one control frame.
+    static func frame(_ command: Command, payload: Data = Data()) -> Data {
         var body = Data(capacity: payload.count + 16)
         body.append(contentsOf: magic)
         body.append(contentsOf: [UInt8](repeating: 0, count: 5))
@@ -55,7 +60,8 @@
         return body
     }
 
-    /// 浠庢帴鏀剁紦鍐查噷鍙栧嚭瀹屾暣甯э紱涓嶅畬鏁存椂淇濈暀鍓╀綑瀛楄妭绛夊緟涓嬩竴娆¤鍙栥€?    static func takeMessages(from buffer: inout Data) -> [Message] {
+    /// Extract complete frames and leave any partial frame in the buffer.
+    static func takeMessages(from buffer: inout Data) -> [Message] {
         var messages: [Message] = []
         while buffer.count >= 15 {
             guard let start = buffer.firstIndex(of: 0x59) else {
@@ -85,7 +91,8 @@
         return messages
     }
 
-    /// 浠〃鎻℃墜涓婃姤鐨勫睆骞曞昂瀵革細澶х u16 瀹?+ 澶х u16 楂樸€?    static func screenSize(from message: Message) -> (width: Int, height: Int)? {
+    /// Read the big-endian width and height reported by the display.
+    static func screenSize(from message: Message) -> (width: Int, height: Int)? {
         guard message.command == Command.screenInfo.rawValue, message.payload.count >= 4 else { return nil }
         let bytes = [UInt8](message.payload.prefix(4))
         let width = Int(bytes[0]) << 8 | Int(bytes[1])
@@ -94,7 +101,8 @@
         return (width, height)
     }
 
-    /// 蹇冭烦璐熻浇锛氬勾銆佹湀銆佹棩銆佹椂銆佸垎銆佺銆?    static func heartbeatPayload(date: Date = Date()) -> Data {
+    /// Build the date-and-time heartbeat payload.
+    static func heartbeatPayload(date: Date = Date()) -> Data {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
@@ -109,7 +117,8 @@
         return Data(values)
     }
 
-    /// 鍗曚釜鍥惧儚鍖呰礋杞斤細crc16(2) + 鏈墖闀垮害(2, 澶х) + 甯у彿(4, 澶х) + 鍋忕Щ(4, 澶х) + 0xFFFFFFFF + JPEG 鍒嗙墖銆?    static func picturePayload(sequence: UInt32, offset: Int, chunk: Data, crc: UInt16) -> Data {
+    /// Build the payload for one fragmented JPEG packet.
+    static func picturePayload(sequence: UInt32, offset: Int, chunk: Data, crc: UInt16) -> Data {
         var payload = Data(capacity: chunk.count + 16)
         var crcLittleEndian = crc.littleEndian
         withUnsafeBytes(of: &crcLittleEndian) { payload.append(contentsOf: $0) }
